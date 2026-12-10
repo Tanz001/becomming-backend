@@ -1,0 +1,17 @@
+node_modules/
+.env
+.env.local
+.env.*.local
+logs/
+*.log
+.DS_Store
+coverage/
+dist/
+.idea/
+.vscode/
+*.pem
+
+# Keep asset folders, ignore uploaded binaries
+assets/**/*
+!assets/**/.gitkeep
+

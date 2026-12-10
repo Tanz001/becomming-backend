@@ -1,0 +1,70 @@
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import { env } from './config/env.js';
+import { apiLogger } from './middleware/apiLogger.js';
+import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import { ASSETS_ROOT } from './middleware/upload.js';
+import authRoutes from './modules/auth/auth.routes.js';
+import providersRoutes from './modules/providers/providers.routes.js';
+import pharmaciesRoutes from './modules/pharmacies/pharmacies.routes.js';
+import productsRoutes from './modules/products/products.routes.js';
+import affiliatesRoutes from './modules/affiliates/affiliates.routes.js';
+import uploadsRoutes from './modules/uploads/uploads.routes.js';
+import heroshipRoutes from './modules/heroship/heroship.routes.js';
+import affiliatePortalRoutes from './modules/affiliatePortal/affiliatePortal.routes.js';
+
+export function createApp() {
+  const app = express();
+
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    })
+  );
+  app.use(
+    cors({
+      origin: env.corsOrigins,
+      credentials: true,
+    })
+  );
+  app.use(express.json({ limit: '2mb' }));
+  app.use(express.urlencoded({ extended: true }));
+
+  // Request / response logger for every API call
+  app.use(apiLogger);
+
+  // Static uploaded assets → http://host:port/assets/...
+  app.use(
+    '/assets',
+    express.static(ASSETS_ROOT, {
+      maxAge: env.isProd ? '7d' : 0,
+      index: false,
+    })
+  );
+
+  app.get('/health', (_req, res) => {
+    res.json({
+      success: true,
+      service: 'becoming-master-api',
+      env: env.NODE_ENV,
+      assetsRoot: ASSETS_ROOT,
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  app.use('/api/v1/auth', authRoutes);
+  app.use('/api/v1/providers', providersRoutes);
+  app.use('/api/v1/pharmacies', pharmaciesRoutes);
+  app.use('/api/v1/products', productsRoutes);
+  app.use('/api/v1/affiliates', affiliatesRoutes);
+  app.use('/api/v1/partners', affiliatesRoutes);
+  app.use('/api/v1/uploads', uploadsRoutes);
+  app.use('/api/v1/heroship', heroshipRoutes);
+  app.use('/api/v1/affiliate-portal', affiliatePortalRoutes);
+
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+
+  return app;
+}
