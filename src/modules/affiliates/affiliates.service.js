@@ -2,6 +2,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { query, withTransaction } from '../../config/db.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { parsePagination, paginated } from '../../utils/pagination.js';
+import { normalizeDomain, storefrontRootDomain } from '../../utils/domain.js';
 
 function mapAffiliate(row, extras = {}) {
   return {
@@ -200,7 +201,7 @@ async function upsertRelated(conn, affiliateId, input, codeFallback) {
         accentColor: s.accentColor ?? '#F5A623',
         supportEmail: s.supportEmail || null,
         subdomain,
-        customDomain: s.customDomain || null,
+        customDomain: normalizeDomain(s.customDomain) || null,
         isPublished: s.isPublished ? 1 : 0,
         metaTitle: s.metaTitle ?? null,
         metaDescription: s.metaDescription ?? null,
@@ -208,7 +209,7 @@ async function upsertRelated(conn, affiliateId, input, codeFallback) {
     );
 
     // Ensure primary subdomain domain row exists
-    const host = `${subdomain}.becoming.health`;
+    const host = `${subdomain}.${storefrontRootDomain()}`;
     await conn.execute(
       `INSERT INTO affiliate_domains (id, affiliate_id, host, type, is_primary, verified, ssl_status)
        SELECT :id, :affiliateId, :host, 'subdomain', 1, 1, 'active'

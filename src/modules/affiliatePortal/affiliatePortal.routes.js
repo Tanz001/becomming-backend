@@ -3,6 +3,7 @@ import { asyncHandler } from '../../utils/asyncHandler.js';
 import { authenticate } from '../../middleware/auth.js';
 import { requirePortal, requirePermission } from '../../middleware/authorize.js';
 import { validate } from '../../middleware/validate.js';
+import { uploadSingle, handleMulterError } from '../../middleware/upload.js';
 import {
   updatePricesSchema,
   updateSettingsSchema,
@@ -35,6 +36,12 @@ router.patch(
   requirePermission('affiliate_portal', 'edit'),
   validate(updateStorefrontSchema),
   asyncHandler(controller.updateStorefront)
+);
+router.post(
+  '/logo',
+  requirePermission('affiliate_portal', 'edit'),
+  (req, res, next) => uploadSingle('affiliates', 'file')(req, res, (err) => handleMulterError(err, req, res, next)),
+  asyncHandler(controller.uploadLogo)
 );
 router.patch(
   '/prices',

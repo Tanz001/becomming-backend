@@ -1,7 +1,9 @@
 import { query } from '../../config/db.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { getAffiliateById } from '../affiliates/affiliates.service.js';
+import { publicAssetUrl } from '../../middleware/upload.js';
 import { buildAffiliateAnalytics } from './affiliatePortal.analytics.js';
+import { normalizeDomain } from '../../utils/domain.js';
 
 async function resolveAffiliateIdForUser(userId) {
   const rows = await query(
@@ -32,7 +34,9 @@ export async function updateMyStorefront(userId, input) {
     supportEmail: input.supportEmail !== undefined ? input.supportEmail : existing.storefront?.supportEmail,
     subdomain: existing.storefront?.subdomain || existing.code.toLowerCase(),
     customDomain:
-      input.customDomain !== undefined ? input.customDomain : existing.storefront?.customDomain,
+      input.customDomain !== undefined
+        ? normalizeDomain(input.customDomain) || null
+        : existing.storefront?.customDomain,
     isPublished:
       input.isPublished !== undefined ? input.isPublished : Boolean(existing.storefront?.isPublished),
     metaTitle: input.metaTitle !== undefined ? input.metaTitle : existing.storefront?.metaTitle,
@@ -289,5 +293,21 @@ export async function updateMySettings(userId, input) {
     );
   }
 
+  return getAffiliateById(affiliateId);
+}
+
+export async function uploadMyLogo(userId, file) {
+  if (!file) throw new ApiError(400, 'No file uploaded. Send multipart field "file".');
+  const affiliateId = await resolveAffiliateIdForUser(userId);
+  const logoUrl = publicAssetUrl('affiliates', file.filename);
+  await query(
+    `INSERT INTO affiliate_storefronts (
+      affiliate_id, brand_name, logo_url, primary_color, accent_color, subdomain, is_published
+    )
+    SELECT id, name, :logoUrl, '#0B0B10', '#F5A623', LOWER(code), 0
+    FROM affiliates WHERE id = :affiliateId
+    ON DUPLICATE KEY UPDATE logo_url = VALUES(logo_url)`,
+    { affiliateId, logoUrl }
+  );
   return getAffiliateById(affiliateId);
 }

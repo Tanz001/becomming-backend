@@ -37,3 +37,8 @@ export async function updateSettings(req, res) {
   const data = await service.updateMySettings(req.user.id, req.body);
   res.json({ success: true, data });
 }
+
+export async function uploadLogo(req, res) {
+  const data = await service.uploadMyLogo(req.user.id, req.file);
+  res.json({ success: true, data });
+}
