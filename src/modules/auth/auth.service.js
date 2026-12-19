@@ -55,6 +55,34 @@ export async function login(email, password) {
   };
 }
 
+export async function changePassword(userId, { currentPassword, newPassword, confirmPassword }) {
+  if (newPassword !== confirmPassword) {
+    throw new ApiError(400, 'New password and confirmation do not match');
+  }
+  if (newPassword === currentPassword) {
+    throw new ApiError(400, 'New password must be different from the current password');
+  }
+
+  const rows = await query(
+    `SELECT id, password_hash, status FROM users WHERE id = :id LIMIT 1`,
+    { id: userId }
+  );
+  const user = rows[0];
+  if (!user) throw new ApiError(404, 'User not found');
+  if (user.status === 'disabled') throw new ApiError(403, 'Account is disabled');
+
+  const ok = await bcrypt.compare(currentPassword, user.password_hash);
+  if (!ok) throw new ApiError(401, 'Current password is incorrect');
+
+  const passwordHash = await bcrypt.hash(newPassword, 10);
+  await query(`UPDATE users SET password_hash = :passwordHash WHERE id = :id`, {
+    id: userId,
+    passwordHash,
+  });
+
+  return { changed: true };
+}
+
 export async function getMe(userId) {
   const rows = await query(
     `SELECT u.id, u.email, u.full_name, u.status,

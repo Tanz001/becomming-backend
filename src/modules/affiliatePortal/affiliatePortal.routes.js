@@ -22,6 +22,11 @@ router.get(
 );
 router.get('/me', requirePermission('affiliate_portal', 'view'), asyncHandler(controller.me));
 router.get(
+  '/fees',
+  requirePermission('affiliate_portal', 'view'),
+  asyncHandler(controller.fees)
+);
+router.get(
   '/orders',
   requirePermission('affiliate_portal', 'view'),
   asyncHandler(controller.orders)

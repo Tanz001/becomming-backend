@@ -17,6 +17,9 @@ const schema = z.object({
   HEROSHIP_API_BASE: z.string().url().default('https://api.heroship.com/v1'),
   HEROSHIP_API_KEY: z.string().optional().default(''),
   HEROSHIP_ENV: z.enum(['sandbox', 'production']).default('sandbox'),
+  PAYPAL_CLIENT_ID: z.string().optional().default(''),
+  PAYPAL_CLIENT_SECRET: z.string().optional().default(''),
+  PAYPAL_ENV: z.enum(['sandbox', 'production']).default('sandbox'),
 });
 
 const parsed = schema.safeParse(process.env);
@@ -31,4 +34,5 @@ export const env = {
   corsOrigins: parsed.data.CORS_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean),
   isProd: parsed.data.NODE_ENV === 'production',
   heroshipEnabled: Boolean(parsed.data.HEROSHIP_API_KEY),
+  paypalEnabled: Boolean(parsed.data.PAYPAL_CLIENT_ID && parsed.data.PAYPAL_CLIENT_SECRET),
 };

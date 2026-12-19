@@ -10,6 +10,12 @@ export async function me(req, res) {
   res.json({ success: true, data });
 }
 
+export async function fees(_req, res) {
+  const { getAffiliateFees } = await import('../settings/settings.service.js');
+  const data = await getAffiliateFees();
+  res.json({ success: true, data });
+}
+
 export async function orders(req, res) {
   const data = await service.getMyOrders(req.user.id, {
     status: req.query.status,

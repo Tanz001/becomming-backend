@@ -2,7 +2,7 @@ import { query } from '../../config/db.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { getAffiliateById } from '../affiliates/affiliates.service.js';
 import { publicAssetUrl } from '../../middleware/upload.js';
-import { buildAffiliateAnalytics } from './affiliatePortal.analytics.js';
+import { getAffiliateOrderBundle } from '../orders/orders.service.js';
 import { normalizeDomain } from '../../utils/domain.js';
 
 async function resolveAffiliateIdForUser(userId) {
@@ -140,13 +140,14 @@ export async function getMyDashboard(userId) {
   const affiliate = await getMyAffiliate(userId);
   const assigned = (affiliate.products || []).filter((p) => p.enabled);
   const priced = assigned.filter((p) => p.customPrice != null);
-  const analytics = buildAffiliateAnalytics(affiliate);
+  const analytics = await getAffiliateOrderBundle(affiliate.id);
   return {
     affiliate,
     stats: {
       assignedProducts: assigned.length,
       customPrices: priced.length,
-      commissionRate: affiliate.commission?.defaultRate ?? 0,
+      commissionRate: 0,
+      commissionModel: 'markup',
       storefrontPublished: Boolean(affiliate.storefront?.isPublished),
       patientsReferred: analytics.kpis.patients,
       monthlyRevenue: analytics.kpis.revenue,
@@ -168,14 +169,14 @@ export async function getMyDashboard(userId) {
       statusMix: analytics.statusMix,
     },
     recentOrders: analytics.recentOrders,
-    preview: analytics.preview,
-    note: analytics.note,
+    preview: false,
+    note: '',
   };
 }
 
 export async function getMyOrders(userId, { status, q } = {}) {
   const affiliate = await getMyAffiliate(userId);
-  const analytics = buildAffiliateAnalytics(affiliate);
+  const analytics = await getAffiliateOrderBundle(affiliate.id);
   let rows = analytics.orders;
   if (status && status !== 'ALL') {
     rows = rows.filter((o) => o.status === status);
@@ -189,8 +190,8 @@ export async function getMyOrders(userId, { status, q } = {}) {
     );
   }
   return {
-    preview: analytics.preview,
-    note: analytics.note,
+    preview: false,
+    note: '',
     orders: rows,
     summary: {
       total: analytics.orders.length,
@@ -198,18 +199,18 @@ export async function getMyOrders(userId, { status, q } = {}) {
         ['Pending', 'Under Review', 'Approved', 'Sent to Pharmacy', 'Shipped'].includes(o.status)
       ).length,
       delivered: analytics.orders.filter((o) => o.status === 'Delivered').length,
-      revenue: analytics.kpis.revenue,
-      commission: analytics.kpis.commission,
+      revenue: analytics.kpis.allTimeRevenue,
+      commission: analytics.kpis.allTimeCommission,
     },
   };
 }
 
 export async function getMyRevenue(userId) {
   const affiliate = await getMyAffiliate(userId);
-  const analytics = buildAffiliateAnalytics(affiliate);
+  const analytics = await getAffiliateOrderBundle(affiliate.id);
   return {
-    preview: analytics.preview,
-    note: analytics.note,
+    preview: false,
+    note: '',
     kpis: {
       monthRevenue: analytics.kpis.revenue,
       monthCommission: analytics.kpis.commission,

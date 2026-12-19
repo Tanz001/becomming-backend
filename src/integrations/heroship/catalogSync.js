@@ -97,7 +97,6 @@ export async function syncCatalogToProducts({ createdBy = null } = {}) {
             category = :category,
             description = :description,
             short_description = :shortDescription,
-            base_price = :clinicPrice,
             heroship_product_id = :hsProductId,
             heroship_pharmacy_id = :hsPharmacyId,
             heroship_pharmacy_name = :hsPharmacyName,

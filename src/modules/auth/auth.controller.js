@@ -9,3 +9,8 @@ export async function me(req, res) {
   const user = await authService.getMe(req.user.id);
   res.json({ success: true, user });
 }
+
+export async function changePassword(req, res) {
+  const data = await authService.changePassword(req.user.id, req.body);
+  res.json({ success: true, data });
+}

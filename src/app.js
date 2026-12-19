@@ -14,6 +14,10 @@ import uploadsRoutes from './modules/uploads/uploads.routes.js';
 import heroshipRoutes from './modules/heroship/heroship.routes.js';
 import affiliatePortalRoutes from './modules/affiliatePortal/affiliatePortal.routes.js';
 import storefrontRoutes from './modules/storefronts/storefronts.routes.js';
+import checkoutRoutes from './modules/checkout/checkout.routes.js';
+import ordersRoutes from './modules/orders/orders.routes.js';
+import dashboardRoutes from './modules/dashboard/dashboard.routes.js';
+import settingsRoutes from './modules/settings/settings.routes.js';
 
 export function createApp() {
   const app = express();
@@ -25,7 +29,9 @@ export function createApp() {
   );
   app.use((req, res, next) => {
     const isPublicStorefront =
-      req.path.startsWith('/api/v1/storefronts') || req.path.startsWith('/assets');
+      req.path.startsWith('/api/v1/storefronts') ||
+      req.path.startsWith('/api/v1/checkout') ||
+      req.path.startsWith('/assets');
     cors({
       origin(origin, callback) {
         if (!origin || env.corsOrigins.includes(origin) || isPublicStorefront) {
@@ -72,6 +78,10 @@ export function createApp() {
   app.use('/api/v1/heroship', heroshipRoutes);
   app.use('/api/v1/affiliate-portal', affiliatePortalRoutes);
   app.use('/api/v1/storefronts', storefrontRoutes);
+  app.use('/api/v1/checkout', checkoutRoutes);
+  app.use('/api/v1/orders', ordersRoutes);
+  app.use('/api/v1/dashboard', dashboardRoutes);
+  app.use('/api/v1/settings', settingsRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
