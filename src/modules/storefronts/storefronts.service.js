@@ -51,17 +51,32 @@ function mapPublicProduct(row, index) {
 }
 
 async function loadPublishedAffiliate(whereSql, params) {
-  const rows = await query(
-    `SELECT a.id, a.code, a.name, a.status, a.email,
-            s.brand_name, s.tagline, s.logo_url, s.favicon_url, s.primary_color, s.accent_color,
-            s.support_email, s.subdomain, s.custom_domain, s.is_published, s.meta_title, s.meta_description
-     FROM affiliates a
-     JOIN affiliate_storefronts s ON s.affiliate_id = a.id
-     WHERE ${whereSql}
-     LIMIT 1`,
-    params
-  );
-  return rows[0] || null;
+  try {
+    const rows = await query(
+      `SELECT a.id, a.code, a.name, a.status, a.email, a.setup_fee_paid,
+              s.brand_name, s.tagline, s.logo_url, s.favicon_url, s.primary_color, s.accent_color,
+              s.support_email, s.subdomain, s.custom_domain, s.is_published, s.meta_title, s.meta_description
+       FROM affiliates a
+       JOIN affiliate_storefronts s ON s.affiliate_id = a.id
+       WHERE ${whereSql}
+       LIMIT 1`,
+      params
+    );
+    return rows[0] || null;
+  } catch (err) {
+    if (err?.code !== 'ER_BAD_FIELD_ERROR') throw err;
+    const rows = await query(
+      `SELECT a.id, a.code, a.name, a.status, a.email,
+              s.brand_name, s.tagline, s.logo_url, s.favicon_url, s.primary_color, s.accent_color,
+              s.support_email, s.subdomain, s.custom_domain, s.is_published, s.meta_title, s.meta_description
+       FROM affiliates a
+       JOIN affiliate_storefronts s ON s.affiliate_id = a.id
+       WHERE ${whereSql}
+       LIMIT 1`,
+      params
+    );
+    return rows[0] ? { ...rows[0], setup_fee_paid: 1 } : null;
+  }
 }
 
 async function loadAssignedProducts(affiliateId) {
@@ -125,6 +140,9 @@ export async function getPublicStorefront({ subdomain, host, preview = false }) 
   }
 
   if (!row) throw new ApiError(404, 'Storefront not found');
+  if (row.setup_fee_paid === 0 || row.setup_fee_paid === false) {
+    throw new ApiError(404, 'Storefront not found');
+  }
   if (row.status !== 'Active') throw new ApiError(404, 'Storefront not found');
   if (!row.is_published && !preview) {
     throw new ApiError(404, 'This storefront is not published yet');

@@ -1,3 +1,4 @@
+import { query } from '../../config/db.js';
 import * as service from './affiliates.service.js';
 
 export async function list(req, res) {
@@ -12,6 +13,12 @@ export async function getOne(req, res) {
 
 export async function create(req, res) {
   const data = await service.createAffiliate(req.body, req.user.id);
+  try {
+    await query(`UPDATE affiliates SET setup_fee_paid = 1 WHERE id = :id`, { id: data.id });
+    data.setupFeePaid = true;
+  } catch (err) {
+    if (err?.code !== 'ER_BAD_FIELD_ERROR') throw err;
+  }
   res.status(201).json({ success: true, data });
 }
 

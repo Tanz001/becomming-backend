@@ -1,5 +1,6 @@
 import { query } from '../../config/db.js';
 import { ApiError } from '../../utils/ApiError.js';
+import { getAffiliateFees } from '../settings/settings.service.js';
 
 const STATUS_MAP = {
   pending_payment: 'Pending',
@@ -64,7 +65,9 @@ function orderCommission(row) {
 
 function rangeBounds({ range = '30d', start, end } = {}) {
   const now = new Date();
-  const endDate = end ? new Date(`${end}T23:59:59.999Z`) : now;
+  const endDate = end
+    ? new Date(`${end}T23:59:59.999Z`)
+    : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 23, 59, 59, 999));
   let startDate;
   if (range === 'today') {
     startDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
@@ -168,13 +171,25 @@ function mapAdminOrder(row) {
     customerEmail: row.customer_email,
     paypalOrderId: row.paypal_order_id,
     paypalCaptureId: row.paypal_capture_id,
+    commission: row.status === 'paid' ? orderCommission(row) : 0,
+    baseAmount: money(
+      row.items.reduce(
+        (sum, item) => sum + itemBaseUnitPrice(item) * Number(item.quantity || 0),
+        0
+      )
+    ),
     items: row.items.map((item) => ({
       productId: item.product_id,
       name: item.product_name,
       plan: item.plan,
       quantity: Number(item.quantity),
       unitPrice: money(item.unit_price),
+      baseUnitPrice: itemBaseUnitPrice(item),
       lineTotal: money(item.line_total),
+      commission:
+        row.status === 'paid'
+          ? money(Math.max(0, Number(item.unit_price || 0) - itemBaseUnitPrice(item)) * Number(item.quantity || 0))
+          : 0,
     })),
   };
 }
@@ -202,6 +217,85 @@ function mapAffiliateOrder(row) {
 function inRange(row, start, end) {
   const t = new Date(row.paid_at || row.created_at).getTime();
   return t >= start.getTime() && t <= end.getTime();
+}
+
+function eventInRange(value, start, end) {
+  const t = new Date(value).getTime();
+  return Number.isFinite(t) && t >= start.getTime() && t <= end.getTime();
+}
+
+async function loadPlatformRevenueEvents() {
+  const events = [];
+  try {
+    const fees = await getAffiliateFees();
+    const affiliates = await query(
+      `SELECT id, setup_fee_paid, setup_fee_amount, setup_paypal_order_id, created_at, updated_at
+       FROM affiliates`
+    );
+    for (const row of affiliates) {
+      const paid = Number(row.setup_fee_paid) === 1;
+      if (!paid) continue;
+      const recorded = row.setup_fee_amount != null ? money(row.setup_fee_amount) : null;
+      const amount = recorded ?? money(fees.setupFee);
+      const collected = Boolean(row.setup_paypal_order_id) || (recorded != null && recorded > 0);
+      if (!collected || amount <= 0) continue;
+      events.push({
+        amount,
+        at: row.updated_at || row.created_at,
+      });
+    }
+  } catch (err) {
+    if (err?.code !== 'ER_BAD_FIELD_ERROR' && err?.code !== 'ER_NO_SUCH_TABLE') throw err;
+  }
+
+  const monthly = await safeQuery(
+    `SELECT amount, paid_at, period_start, created_at
+     FROM affiliate_monthly_payments
+     WHERE status = 'paid'`
+  );
+  for (const row of monthly) {
+    events.push({
+      amount: money(row.amount),
+      at: row.paid_at || row.period_start || row.created_at,
+    });
+  }
+  return events;
+}
+
+function platformTotal(events, start, end) {
+  return money(
+    events.filter((event) => eventInRange(event.at, start, end)).reduce((sum, event) => sum + event.amount, 0)
+  );
+}
+
+function productCommissionTotal(rows) {
+  return money(paidRows(rows).reduce((sum, row) => sum + orderCommission(row), 0));
+}
+
+function buildAdminRevenueSeries(rows, platformEvents, days) {
+  const series = [];
+  const now = new Date();
+  for (let i = days - 1; i >= 0; i -= 1) {
+    const d = new Date(now);
+    d.setHours(12, 0, 0, 0);
+    d.setDate(d.getDate() - i);
+    const key = d.toISOString().slice(0, 10);
+    const dayRows = rows.filter((r) => dayKey(r.paid_at || r.created_at) === key && r.status === 'paid');
+    const platform = platformEvents
+      .filter((event) => dayKey(event.at) === key)
+      .reduce((sum, event) => sum + event.amount, 0);
+    const commission = dayRows.reduce((sum, row) => sum + orderCommission(row), 0);
+    series.push({
+      date: key,
+      label: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+      revenue: money(platform + commission),
+      orders: dayRows.length,
+      patients: uniquePatients(dayRows),
+      commission: money(commission),
+      platform: money(platform),
+    });
+  }
+  return series;
 }
 
 function paidRows(rows) {
@@ -317,9 +411,12 @@ export async function getAdminDashboard({ range, start, end } = {}) {
   const previous = rows.filter((r) => inRange(r, prevStart, prevEnd));
   const currentPaid = paidRows(current);
   const previousPaid = paidRows(previous);
+  const platformEvents = await loadPlatformRevenueEvents();
 
-  const revenue = money(currentPaid.reduce((s, r) => s + Number(r.total), 0));
-  const prevRevenue = money(previousPaid.reduce((s, r) => s + Number(r.total), 0));
+  const revenue = money(platformTotal(platformEvents, startDate, endDate) + productCommissionTotal(current));
+  const prevRevenue = money(
+    platformTotal(platformEvents, prevStart, prevEnd) + productCommissionTotal(previous)
+  );
   const ordersCount = current.length;
   const prevOrders = previous.length;
   const patients = uniquePatients(currentPaid);
@@ -336,12 +433,12 @@ export async function getAdminDashboard({ range, start, end } = {}) {
   const seriesDays = range === 'today' ? 1 : range === '7d' ? 7 : range === 'quarter' ? 90 : 30;
   const series =
     range === 'quarter'
-      ? buildDailySeries(rows, 90).filter((_, idx) => idx % 7 === 0 || idx === 89)
+      ? buildAdminRevenueSeries(rows, platformEvents, 90).filter((_, idx) => idx % 7 === 0 || idx === 89)
       : range === 'today'
-        ? buildDailySeries(rows, 1)
-        : buildDailySeries(rows, seriesDays);
+        ? buildAdminRevenueSeries(rows, platformEvents, 1)
+        : buildAdminRevenueSeries(rows, platformEvents, seriesDays);
 
-  const spark = (key) => buildDailySeries(rows, 12).map((d) => d[key]);
+  const spark = (key) => buildAdminRevenueSeries(rows, platformEvents, 12).map((d) => d[key]);
 
   const planCounts = { Monthly: 0, Quarterly: 0 };
   for (const row of currentPaid) {

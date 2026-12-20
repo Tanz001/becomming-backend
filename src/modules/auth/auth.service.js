@@ -4,7 +4,43 @@ import { query } from '../../config/db.js';
 import { env } from '../../config/env.js';
 import { ApiError } from '../../utils/ApiError.js';
 
-export async function login(email, password) {
+const UNDER_REVIEW_MESSAGE =
+  'Your account is under review. You can sign in after admin approval.';
+
+async function assertAffiliateLoginAllowed(user) {
+  if (user.portal !== 'affiliate') return;
+  try {
+    const rows = await query(
+      `SELECT status, setup_fee_paid
+       FROM affiliates
+       WHERE user_id = :userId
+       LIMIT 1`,
+      { userId: user.id }
+    );
+    const affiliate = rows[0];
+    if (!affiliate) return;
+    const paid = Number(affiliate.setup_fee_paid) === 1;
+    if (affiliate.status === 'Pending' && !paid) return;
+    if (affiliate.status === 'Pending') {
+      throw new ApiError(403, UNDER_REVIEW_MESSAGE);
+    }
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    if (err?.code === 'ER_BAD_FIELD_ERROR') {
+      const rows = await query(
+        `SELECT status FROM affiliates WHERE user_id = :userId LIMIT 1`,
+        { userId: user.id }
+      );
+      if (rows[0]?.status === 'Pending') {
+        throw new ApiError(403, UNDER_REVIEW_MESSAGE);
+      }
+      return;
+    }
+    throw err;
+  }
+}
+
+export async function login(email, password, { skipAffiliateGate = false } = {}) {
   const rows = await query(
     `SELECT u.id, u.email, u.password_hash, u.full_name, u.status,
             r.id AS role_id, r.code AS role_code, r.label AS role_label, r.portal
@@ -21,6 +57,10 @@ export async function login(email, password) {
 
   const ok = await bcrypt.compare(password, user.password_hash);
   if (!ok) throw new ApiError(401, 'Invalid email or password');
+
+  if (!skipAffiliateGate) {
+    await assertAffiliateLoginAllowed(user);
+  }
 
   await query(`UPDATE users SET last_login_at = UTC_TIMESTAMP() WHERE id = :id`, {
     id: user.id,

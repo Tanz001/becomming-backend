@@ -18,6 +18,8 @@ import checkoutRoutes from './modules/checkout/checkout.routes.js';
 import ordersRoutes from './modules/orders/orders.routes.js';
 import dashboardRoutes from './modules/dashboard/dashboard.routes.js';
 import settingsRoutes from './modules/settings/settings.routes.js';
+import affiliateSignupRoutes from './modules/affiliateSignup/affiliateSignup.routes.js';
+import paymentsRoutes from './modules/payments/payments.routes.js';
 
 export function createApp() {
   const app = express();
@@ -82,6 +84,8 @@ export function createApp() {
   app.use('/api/v1/orders', ordersRoutes);
   app.use('/api/v1/dashboard', dashboardRoutes);
   app.use('/api/v1/settings', settingsRoutes);
+  app.use('/api/v1/affiliate-signup', affiliateSignupRoutes);
+  app.use('/api/v1/payments', paymentsRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

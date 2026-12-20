@@ -90,7 +90,7 @@ export const updateAffiliateSchema = createAffiliateSchema.partial().refine(
 
 export const listAffiliatesQuerySchema = z.object({
   page: z.coerce.number().int().positive().optional(),
-  limit: z.coerce.number().int().positive().max(100).optional(),
+  limit: z.coerce.number().int().positive().max(500).optional(),
   q: z.string().optional(),
   status: z.enum(statuses).optional(),
   tier: z.enum(tiers).optional(),

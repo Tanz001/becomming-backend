@@ -21,6 +21,8 @@ function mapAffiliate(row, extras = {}) {
     contractStart: row.contract_start,
     lastActivityAt: row.last_activity_at,
     notes: row.notes ?? undefined,
+    setupFeePaid: Boolean(row.setup_fee_paid),
+    setupFeeAmount: row.setup_fee_amount != null ? Number(row.setup_fee_amount) : null,
     storefront: extras.storefront || null,
     domains: extras.domains || [],
     account: extras.account || null,
@@ -430,6 +432,9 @@ export async function createAffiliate(input, createdBy) {
 
 export async function updateAffiliate(id, input) {
   const existing = await getAffiliateById(id);
+  if (input.status === 'Active' && existing.setupFeePaid === false) {
+    throw new ApiError(402, 'This affiliate must pay the setup fee before the account can be activated');
+  }
   const fields = [];
   const params = { id };
   const map = {

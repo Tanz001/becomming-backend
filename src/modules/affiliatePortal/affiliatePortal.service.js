@@ -24,6 +24,9 @@ export async function getMyAffiliate(userId) {
 export async function updateMyStorefront(userId, input) {
   const affiliateId = await resolveAffiliateIdForUser(userId);
   const existing = await getAffiliateById(affiliateId);
+  if (existing.setupFeePaid === false && input.isPublished) {
+    throw new ApiError(402, 'Pay the account setup fee before opening the storefront');
+  }
   const s = {
     brandName: input.brandName ?? existing.storefront?.brandName ?? existing.name,
     tagline: input.tagline !== undefined ? input.tagline : existing.storefront?.tagline,
