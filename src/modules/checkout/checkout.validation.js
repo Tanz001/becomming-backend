@@ -3,6 +3,7 @@ import { z } from 'zod';
 export const checkoutCartSchema = z.object({
   store: z.string().trim().max(80).optional().default(''),
   host: z.string().trim().max(255).optional().default(''),
+  channel: z.enum(['landing', 'storefront']).optional(),
   promoCode: z.string().trim().max(40).optional().nullable(),
   items: z
     .array(

@@ -101,7 +101,7 @@ async function loadOrderRows({ affiliateId } = {}) {
   const rows = await safeQuery(
     `SELECT o.*, a.name AS affiliate_name, a.code AS affiliate_code, a.status AS affiliate_status, a.tier AS affiliate_tier
      FROM orders o
-     JOIN affiliates a ON a.id = o.affiliate_id
+     LEFT JOIN affiliates a ON a.id = o.affiliate_id
      ${affiliateId ? 'WHERE o.affiliate_id = :affiliateId' : ''}
      ORDER BY o.created_at DESC`,
     affiliateId ? { affiliateId } : {}
@@ -167,7 +167,7 @@ function mapAdminOrder(row) {
       },
     ],
     affiliateId: row.affiliate_id,
-    affiliateName: row.affiliate_name,
+    affiliateName: row.affiliate_name || 'Becoming',
     customerEmail: row.customer_email,
     paypalOrderId: row.paypal_order_id,
     paypalCaptureId: row.paypal_capture_id,

@@ -2,6 +2,7 @@ import { v4 as uuid } from 'uuid';
 import { query, withTransaction } from '../../config/db.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { getPublicStorefront } from '../storefronts/storefronts.service.js';
+import { ensurePatientForUser } from '../patientPortal/patientPortal.service.js';
 import {
   capturePayPalOrder,
   createPayPalOrder,
@@ -100,7 +101,9 @@ function mapPublicOrder(order, items) {
     status: order.status,
     createdAt: order.created_at,
     paidAt: order.paid_at,
-    affiliateId: order.affiliate_id,
+    affiliateId: order.affiliate_id || null,
+    patientId: order.patient_id || null,
+    purchaseChannel: order.purchase_channel || (order.affiliate_id ? 'storefront' : 'landing'),
     subtotal: Number(order.subtotal),
     discount: Number(order.discount),
     shipping: Number(order.shipping_amount),
@@ -205,53 +208,171 @@ async function priceCart(affiliateId, items, promoCode) {
   };
 }
 
+function applyPromo(priced, promoCode) {
+  const subtotal = money(priced.reduce((sum, item) => sum + item.lineTotal, 0));
+  const normalizedPromo = String(promoCode || '')
+    .trim()
+    .toUpperCase();
+  const discountRate = PROMO_CODES[normalizedPromo] || 0;
+  const discount = money(subtotal * discountRate);
+  const shipping = 0;
+  const total = money(Math.max(0, subtotal - discount + shipping));
+
+  if (total <= 0) {
+    throw new ApiError(400, 'Order total must be greater than zero');
+  }
+
+  return {
+    items: priced,
+    subtotal,
+    discount,
+    shipping,
+    total,
+    promoCode: discountRate ? normalizedPromo : null,
+  };
+}
+
+async function priceDirectCart(items, promoCode) {
+  const ids = items.map((item) => item.productId);
+  const placeholders = ids.map((_, i) => `:id${i}`).join(', ');
+  const rows = await query(
+    `SELECT id, name, category, base_price, monthly_price, heroship_clinic_price
+     FROM products
+     WHERE is_active = 1
+       AND id IN (${placeholders})`,
+    Object.fromEntries(ids.map((id, i) => [`id${i}`, id]))
+  );
+  const catalog = new Map(rows.map((row) => [row.id, row]));
+
+  const priced = items.map((item) => {
+    const product = catalog.get(item.productId);
+    if (!product) {
+      throw new ApiError(400, 'One or more products are not available');
+    }
+    const baseMonthly = Number(
+      product.base_price ?? product.monthly_price ?? product.heroship_clinic_price ?? 0
+    );
+    const unitPrice = money(planChargePrice(baseMonthly, item.plan));
+    const quantity = Number(item.quantity);
+    return {
+      productId: product.id,
+      name: product.name,
+      categoryLabel: product.category || 'Treatment',
+      plan: item.plan,
+      quantity,
+      unitPrice,
+      baseUnitPrice: unitPrice,
+      lineTotal: money(unitPrice * quantity),
+    };
+  });
+
+  return applyPromo(priced, promoCode);
+}
+
+async function resolveCheckoutContext(input, patient) {
+  const store = String(input.store || '').trim();
+  const host = String(input.host || '').trim();
+  const wantsStorefront = Boolean(store || host) || input.channel === 'storefront';
+
+  if (wantsStorefront) {
+    const storefront = await getPublicStorefront({ subdomain: store, host });
+    return {
+      affiliateId: storefront.affiliateId,
+      channel: 'storefront',
+      brandName: storefront.branding.brandName || 'Storefront',
+      storefront,
+    };
+  }
+
+  if (patient.signup_source === 'storefront' && patient.signup_affiliate_id) {
+    const rows = await query(
+      `SELECT a.id, a.name, a.status, s.brand_name
+       FROM affiliates a
+       LEFT JOIN affiliate_storefronts s ON s.affiliate_id = a.id
+       WHERE a.id = :id
+       LIMIT 1`,
+      { id: patient.signup_affiliate_id }
+    );
+    const affiliate = rows[0];
+    if (affiliate && affiliate.status === 'Active') {
+      return {
+        affiliateId: affiliate.id,
+        channel: 'storefront',
+        brandName: affiliate.brand_name || affiliate.name || 'Storefront',
+        storefront: null,
+      };
+    }
+  }
+
+  return {
+    affiliateId: null,
+    channel: 'landing',
+    brandName: 'Becoming',
+    storefront: null,
+  };
+}
+
 export function getCheckoutConfig() {
   return paypalPublicConfig();
 }
 
-export async function createCheckoutPayPalOrder(input) {
-  const storefront = await getPublicStorefront({
-    subdomain: input.store,
-    host: input.host,
-  });
-  const priced = await priceCart(storefront.affiliateId, input.items, input.promoCode);
+export async function createCheckoutPayPalOrder(input, user) {
+  if (!user?.id) throw new ApiError(401, 'Create a patient account to buy products');
+  const patient = await ensurePatientForUser(user.id);
+  const context = await resolveCheckoutContext(input, patient);
+  const priced = context.affiliateId
+    ? await priceCart(context.affiliateId, input.items, input.promoCode)
+    : await priceDirectCart(input.items, input.promoCode);
   const orderId = uuid();
   const orderNumber = makeOrderNumber();
-  const customer = input.customer;
+  const customer = {
+    ...input.customer,
+    email: String(patient.email || user.email).toLowerCase(),
+    firstName: input.customer.firstName || patient.first_name,
+    lastName: input.customer.lastName || patient.last_name,
+  };
 
   await withTransaction(async (connection) => {
-    await connection.execute(
-      `INSERT INTO orders (
-        id, order_number, affiliate_id, status,
-        customer_first_name, customer_last_name, customer_email, customer_phone,
-        shipping_address, shipping_apt, shipping_city, shipping_state, shipping_zip,
-        subtotal, discount, shipping_amount, total, promo_code, currency
-      ) VALUES (
-        :id, :orderNumber, :affiliateId, 'pending_payment',
-        :firstName, :lastName, :email, :phone,
-        :address, :apt, :city, :state, :zip,
-        :subtotal, :discount, :shipping, :total, :promoCode, 'USD'
-      )`,
-      {
-        id: orderId,
-        orderNumber,
-        affiliateId: storefront.affiliateId,
-        firstName: customer.firstName,
-        lastName: customer.lastName,
-        email: customer.email,
-        phone: customer.phone,
-        address: customer.address,
-        apt: customer.apt || null,
-        city: customer.city,
-        state: customer.state,
-        zip: customer.zip,
-        subtotal: priced.subtotal,
-        discount: priced.discount,
-        shipping: priced.shipping,
-        total: priced.total,
-        promoCode: priced.promoCode,
-      }
-    );
+    const baseParams = {
+      id: orderId,
+      orderNumber,
+      affiliateId: context.affiliateId,
+      patientId: patient.id,
+      purchaseChannel: context.channel,
+      firstName: customer.firstName,
+      lastName: customer.lastName,
+      email: customer.email,
+      phone: customer.phone,
+      address: customer.address,
+      apt: customer.apt || null,
+      city: customer.city,
+      state: customer.state,
+      zip: customer.zip,
+      subtotal: priced.subtotal,
+      discount: priced.discount,
+      shipping: priced.shipping,
+      total: priced.total,
+      promoCode: priced.promoCode,
+    };
+    try {
+      await connection.execute(
+        `INSERT INTO orders (
+          id, order_number, affiliate_id, patient_id, purchase_channel, status,
+          customer_first_name, customer_last_name, customer_email, customer_phone,
+          shipping_address, shipping_apt, shipping_city, shipping_state, shipping_zip,
+          subtotal, discount, shipping_amount, total, promo_code, currency
+        ) VALUES (
+          :id, :orderNumber, :affiliateId, :patientId, :purchaseChannel, 'pending_payment',
+          :firstName, :lastName, :email, :phone,
+          :address, :apt, :city, :state, :zip,
+          :subtotal, :discount, :shipping, :total, :promoCode, 'USD'
+        )`,
+        baseParams
+      );
+    } catch (err) {
+      if (err?.code !== 'ER_BAD_FIELD_ERROR') throw err;
+      throw new ApiError(503, 'Apply migration 013_patient_signup.sql before patient checkout');
+    }
 
     for (const item of priced.items) {
       const itemParams = {
@@ -317,7 +438,7 @@ export async function createCheckoutPayPalOrder(input) {
             reference_id: orderNumber,
             custom_id: orderId,
             invoice_id: orderNumber,
-            description: `${storefront.branding.brandName} order ${orderNumber}`.slice(0, 127),
+            description: `${context.brandName} order ${orderNumber}`.slice(0, 127),
             amount,
             items: paypalItems,
             shipping: {
@@ -343,7 +464,7 @@ export async function createCheckoutPayPalOrder(input) {
           },
         },
         application_context: {
-          brand_name: String(storefront.branding.brandName || 'Storefront').slice(0, 127),
+          brand_name: String(context.brandName || 'Becoming').slice(0, 127),
           shipping_preference: 'SET_PROVIDED_ADDRESS',
           user_action: 'PAY_NOW',
         },
@@ -404,5 +525,11 @@ export async function captureCheckoutPayPalOrder(paypalOrderId) {
   );
 
   const refreshed = await loadOrderByPayPalId(paypalOrderId);
+  try {
+    const { syncPatientFromOrder } = await import('../patientPortal/patientPortal.service.js');
+    await syncPatientFromOrder(refreshed.order);
+  } catch {
+    // Patient profile sync should not block a completed payment.
+  }
   return mapPublicOrder(refreshed.order, refreshed.items);
 }

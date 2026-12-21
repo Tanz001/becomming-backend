@@ -5,7 +5,7 @@ export async function config(_req, res) {
 }
 
 export async function createPayPalOrder(req, res) {
-  const data = await service.createCheckoutPayPalOrder(req.body);
+  const data = await service.createCheckoutPayPalOrder(req.body, req.user);
   res.status(201).json({ success: true, data });
 }
 

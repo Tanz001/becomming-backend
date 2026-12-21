@@ -4,13 +4,7 @@ import { query } from '../config/db.js';
 import { ApiError } from '../utils/ApiError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 
-export const authenticate = asyncHandler(async (req, res, next) => {
-  const header = req.headers.authorization;
-  if (!header?.startsWith('Bearer ')) {
-    throw new ApiError(401, 'Authentication required');
-  }
-
-  const token = header.slice(7);
+async function loadAuthenticatedUser(token) {
   let payload;
   try {
     payload = jwt.verify(token, env.JWT_SECRET);
@@ -41,7 +35,7 @@ export const authenticate = asyncHandler(async (req, res, next) => {
     { roleId: user.role_id }
   );
 
-  req.user = {
+  return {
     id: user.id,
     email: user.email,
     fullName: user.full_name,
@@ -52,6 +46,26 @@ export const authenticate = asyncHandler(async (req, res, next) => {
     portal: user.portal,
     permissions: new Set(perms.map((p) => p.perm_key)),
   };
+}
 
+export const authenticate = asyncHandler(async (req, res, next) => {
+  const header = req.headers.authorization;
+  if (!header?.startsWith('Bearer ')) {
+    throw new ApiError(401, 'Authentication required');
+  }
+
+  req.user = await loadAuthenticatedUser(header.slice(7));
+  next();
+});
+
+export const authenticateOptional = asyncHandler(async (req, res, next) => {
+  const header = req.headers.authorization;
+  if (!header?.startsWith('Bearer ')) {
+    req.user = null;
+    next();
+    return;
+  }
+
+  req.user = await loadAuthenticatedUser(header.slice(7));
   next();
 });
